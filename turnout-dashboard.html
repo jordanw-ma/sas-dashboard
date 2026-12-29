@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Station turnout screens</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#05070a;overflow:hidden;font-family:Helvetica,Arial,sans-serif;color:#f4f6f8}
+#stage{position:absolute;left:0;top:0;display:flex;gap:16px;transform-origin:0 0}
+.screen{width:1080px;height:1920px;background:#0d1117;display:flex;flex-direction:column;overflow:hidden}
+header{background:var(--c);padding:28px 36px}
+header .row{display:flex;justify-content:space-between;align-items:center;gap:20px}
+h1{font-size:96px;line-height:1}
+.clock{font-size:64px;font-weight:700;font-variant-numeric:tabular-nums}
+.meta{font-size:38px;margin-top:14px;font-weight:700}
+.body{flex:1;min-height:0;display:flex;flex-direction:column;gap:18px;padding:22px}
+.card{background:#171d26;border-radius:18px;padding:24px 28px}
+.label{font-size:28px;font-weight:700;letter-spacing:3px;color:#9fb0c3;text-transform:uppercase;margin-bottom:8px}
+.big{font-size:76px;font-weight:700;line-height:1.08}
+.page{font-size:42px;line-height:1.3;overflow-wrap:anywhere}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.num{font-size:120px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.map{flex:1;min-height:420px;border:0;border-radius:18px;width:100%;background:#222b36}
+.turn{background:#ffd400;color:#111;text-align:center;font-size:84px;font-weight:800;padding:22px;border-radius:18px}
+.people{display:grid;grid-template-columns:1fr 1fr;gap:6px 28px;font-size:44px;font-weight:700}
+.stats.three{grid-template-columns:1fr 1fr 1fr}
+.people.many{grid-template-columns:1fr 1fr 1fr;font-size:32px}
+.chips{display:flex;flex-wrap:wrap;gap:12px}
+.chip{font-size:44px;font-weight:700;background:#2a3442;border-radius:12px;padding:8px 22px}
+.safety{border:6px solid #ffd400;font-size:44px;font-weight:700;line-height:1.3}
+.grow{flex:1;min-height:0;overflow:hidden}
+.hist{border-left:12px solid var(--h);font-size:32px;line-height:1.3}
+footer{font-size:24px;color:#9fb0c3;padding:10px 24px;display:flex;justify-content:space-between}
+.lost header{background:#ffd400;color:#111}
+.banner{background:#ffd400;color:#111;font-size:46px;font-weight:800;text-align:center;padding:18px}
+#demo{position:fixed;right:12px;bottom:12px;display:flex;gap:8px}
+#demo button{font:700 14px Helvetica,Arial,sans-serif;padding:10px 14px;border:0;border-radius:8px;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="demo"></div>
+<script>
+/* Usage
+   turnout-dashboard.html               both screens side by side
+   ?screen=left  or  ?screen=right      one portrait screen
+   &feed=/turnout.json                  poll an approved JSON feed (same shape as SAMPLE)
+   Or call window.showData(obj) from your own leftScript/rightScript. */
+const q = new URLSearchParams(location.search);
+function sameSite(u){ if (!u) return null; const x = new URL(u, location.href); return x.protocol.startsWith('http') && x.origin === location.origin ? x.href : null; }
+let only = q.get('screen'); const feed = sameSite(q.get('feed'));
+const ago = s => new Date(Date.now() - s*1000).toISOString();
+
+const SAMPLE = {
+ emergency:{state:'emergency',eventId:'DEMO-0001',time:ago(95),jobType:'Structure fire',
+  address:'1 Example St, Sampletown',mapQuery:'Melbourne VIC',
+  pageText:'DEMO ONLY. STRUC1 SMOKE ISSUING FROM ROOF OF FACTORY. SAMPLE TEXT, NOT A REAL CALL.',
+  turn:'left',channels:{cfa:'FG 00',frv:'FG 00'},
+  members:['Member A','Member B','Member C','Member D','Member E','Member F','Member G'],
+  resources:{cfa:['Pumper','Tanker 1'],frv:['Pumper 00']},
+  safetyNote:'Sample safety note: rooftop solar reported on site.'},
+ nonEmergency:{state:'nonEmergency',eventId:'DEMO-0002',time:ago(600),jobType:'Assist other agency',
+  status:'STAND DOWN',address:'Melbourne VIC',mapQuery:'Melbourne VIC',
+  pageText:'DEMO ONLY. SAMPLE NON-EMERGENCY MESSAGE.',members:[]},
+ standby:{state:'standby',
+  history:[{state:'emergency',eventId:'DEMO-0001',time:ago(5400),jobType:'Structure fire',attending:7,pageText:'DEMO ONLY. Sample last job.',mapQuery:'Melbourne VIC'},
+   {state:'nonEmergency',time:ago(90000),jobType:'Assist other agency',pageText:'DEMO ONLY. Sample earlier message.'},
+   {state:'emergency',time:ago(180000),jobType:'Grass fire',pageText:'DEMO ONLY. Sample earlier job.'}],
+  holdingTitle:'STATION NOTICES',holdingUrl:''}
+};
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const card = (label, ...kids) => { const c = el('div','card'); if (label) c.append(el('div','label',label)); c.append(...kids.filter(Boolean)); return c; };
+const when = t => t ? new Date(t).toLocaleString('en-AU',{weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false}) : '—';
+const colour = s => ({emergency:'#c8102e',nonEmergency:'#7b2a7d'}[s] || '#46505d');
+const maps = {};                    // reuse iframes so the map does not reload on every update
+function map(side, query){
+  if (!query) return null;
+  const k = side + query;
+  if (!maps[k]) { const f = el('iframe','map'); f.src = 'https://maps.google.com/maps?z=16&output=embed&q=' + encodeURIComponent(query); maps[k] = f; }
+  return maps[k];
+}
+const chips = list => { const d = el('div','chips'); (list && list.length ? list : ['None yet']).forEach(x => d.append(el('span','chip',x))); return d; };
+
+function jobPanel(d, body){
+  body.append(card(d.status ? d.status : 'Job', el('div','big',d.jobType || 'Unknown'), el('div','big',d.address || '')));
+  const stats = el('div','stats');
+  const t = el('div','num','0:00'); t.dataset.since = d.time;
+  stats.append(card('Time since page', t), card('Members attending', el('div','num',d.counts ? d.counts[0] ?? '—' : (d.members||[]).length)));
+  body.append(stats, card('Pager message', el('div','page',d.pageText || '')));
+  const m = map('L', d.mapQuery); if (m) body.append(m);
+}
+function crewPanel(d, body){
+  if (d.state === 'emergency') {
+    if (d.counts) {
+      const g = el('div','stats three');
+      [['Attending',d.counts[0]],['Other',d.counts[1]],['Unavailable',d.counts[2]]].forEach(([l,n]) => g.append(card(l, el('div','num', n ?? '—'))));
+      body.append(g, card('Pager message', el('div','page',d.pageText || ''))); return;
+    }
+    if (d.turn) body.append(el('div','turn', d.turn === 'left' ? '◀◀  TURN LEFT' : 'TURN RIGHT  ▶▶'));
+    const s = el('div','stats');
+    s.append(card('CFA fireground', el('div','big',d.channels?.cfa || '—')), card('FRV fireground', el('div','big',d.channels?.frv || '—')));
+    const people = el('div','people'); (d.members||[]).forEach(n => people.append(el('div','',n)));
+    if ((d.members||[]).length > 18) people.classList.add('many');
+    const who = card(`Members attending (${(d.members||[]).length})`, people); who.classList.add('grow');
+    const r = el('div','stats');
+    r.append(card('CFA resources', chips(d.resources?.cfa)), card('FRV resources', chips(d.resources?.frv)));
+    body.append(s, who, r);
+    if (d.safetyNote) { const n = card('Safety note', el('div','',d.safetyNote)); n.classList.add('safety'); body.append(n); }
+  } else {
+    body.append(card('Pager message', el('div','page',d.pageText || '')));
+    const m = map('R', d.mapQuery); if (m) body.append(m);
+  }
+}
+function historyCard(h){
+  const c = card(`${when(h.time)} · ${h.jobType || ''}`, el('div','',h.pageText || ''));
+  c.classList.add('hist'); c.style.setProperty('--h', colour(h.state)); return c;
+}
+
+function screen(side, d, lost){
+  const s = el('section','screen' + (lost ? ' lost' : ''));
+  const idle = d.state === 'standby';
+  s.style.setProperty('--c', colour(d.state));
+  const h = el('header'), row = el('div','row'), clock = el('div','clock'); clock.dataset.clock = 1;
+  row.append(el('h1','', idle ? 'STAND BY' : d.state === 'emergency' ? 'EMERGENCY' : 'NON-EMERGENCY'), clock);
+  h.append(row); if (!idle) h.append(el('div','meta',`Event ${d.eventId || '—'}  ·  ${when(d.time)}`));
+  s.append(h);
+  if (lost) s.append(el('div','banner','FEED LOST: CHECK YOUR PAGER'));
+  const body = el('div','body');
+  if (!idle) (side === 'left' ? jobPanel : crewPanel)(d, body);
+  else if (side === 'left') {
+    const [last, ...older] = d.history || [];
+    if (last) {
+      body.append(card('Last page', el('div','big',last.jobType || ''), el('div','page',`${when(last.time)} · ${last.attending ?? 0} attended`), el('div','page',last.pageText || '')));
+      const m = map('L', last.mapQuery); if (m) body.append(m);
+    }
+    else { const c = card('Last page', el('div','page','No recent jobs in the list.')); c.classList.add('grow'); body.append(c); }
+    older.slice(0,2).forEach(x => body.append(historyCard(x)));
+  } else {
+    if (/^https:\/\//i.test(d.holdingUrl || '')) { const f = el('iframe','map'); f.src = d.holdingUrl; body.append(f); }
+    else { const c = card(d.holdingTitle || 'Notices', el('div','page', d.holdingText || 'No notices.')); c.classList.add('grow'); body.append(c); }
+  }
+  s.append(body);
+  const f = el('footer'); f.append(el('span','', feed ? (lost ? 'Feed error' : 'Live feed') : 'DEMO DATA: NOT A REAL ALERT'), el('span','', 'Updated ' + new Date().toLocaleTimeString('en-AU',{hour12:false})));
+  s.append(f); return s;
+}
+
+const stage = document.getElementById('stage');
+let current = feed ? {state:'standby'} : SAMPLE.emergency, lost = !!feed, shown = '';
+function render(){
+  const sides = only === 'left' || only === 'right' ? [only] : ['left','right'];
+  stage.replaceChildren(...sides.map(side => screen(side, current, lost)));
+  fit(); tick();
+}
+function fit(){
+  const w = stage.scrollWidth || 1080, k = Math.min(innerWidth / w, innerHeight / 1920);
+  stage.style.transform = `translate(${(innerWidth - w*k)/2}px,${(innerHeight - 1920*k)/2}px) scale(${k})`;
+}
+function tick(){
+  const now = new Date();
+  document.querySelectorAll('[data-clock]').forEach(e => e.textContent = now.toLocaleTimeString('en-AU',{hour12:false}));
+  document.querySelectorAll('[data-since]').forEach(e => {
+    const s = Math.max(0, Math.floor((now - new Date(e.dataset.since))/1000)), h = Math.floor(s/3600), m = Math.floor(s/60)%60;
+    e.textContent = (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(s%60).padStart(2,'0');
+  });
+}
+window.showData = d => {
+  const key = JSON.stringify(d), was = lost; current = d; lost = false;
+  if (key !== shown || was) { shown = key; render(); }
+};
+async function poll(){
+  try {
+    const r = await fetch(feed, {cache:'no-store', signal:AbortSignal.timeout(8000)});
+    if (!r.ok) throw new Error(r.status);
+    showData(await r.json());
+  } catch (e) { if (!lost) { lost = true; render(); } }
+  setTimeout(poll, 3000);
+}
+if (!feed) {
+  const bar = document.getElementById('demo');
+  [['Emergency','emergency'],['Non-emergency','nonEmergency'],['Stand by','standby'],['Feed lost',null]].forEach(([label,key]) => {
+    const b = el('button','',label);
+    b.onclick = () => { if (key) { current = SAMPLE[key]; lost = false; } else lost = true; render(); };
+    bar.append(b);
+  });
+}
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && ['a','1','2'].includes(k)) { only = {a:'both',1:'left',2:'right'}[k]; render(); }
+});
+addEventListener('resize', fit); setInterval(tick, 1000); render(); if (feed) poll();
+</script>
+</body>
+</html>
