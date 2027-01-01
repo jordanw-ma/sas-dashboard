@@ -21,3 +21,6 @@ Keys: **A** both screens, **1** screen 1, **2** screen 2, **T** show or hide (us
 - It is not a replacement for your pager. Check it against SAS before relying on it.
 
 Unofficial. Not affiliated with or endorsed by any emergency service.
+
+## Raspberry Pi 4
+For two portrait screens on a Pi, see [turnout-pi](turnout-pi/README.md).

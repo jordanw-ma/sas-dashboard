@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Turnout screens",
+  "version": "0.2",
+  "content_scripts": [
+    { "matches": ["https://sas.em.vic.gov.au/*"], "js": ["turnout.js"], "run_at": "document_idle" }
+  ]
+}
